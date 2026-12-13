@@ -1,0 +1,301 @@
+NEXORA — INTÉGRATION DE L’ASSISTANT IA DANS L’ÉDITEUR EXISTANT
+================================================================
+
+FICHIERS À INSTALLER
+--------------------
+1. ai_config.php
+2. generate_test.php
+3. Ajouter les extraits ci-dessous dans la page de l'éditeur existante.
+
+IMPORTANT
+---------
+Le fichier HTML transmis contient l'interface et le JavaScript, mais pas le
+traitement PHP qui enregistre le formulaire en base de données. Ce patch ne
+remplace donc pas votre logique d'enregistrement existante.
+
+A. AJOUTER CE CSS DANS <style>
+------------------------------
+
+.ai-prompt {
+    width: 100%;
+    min-height: 110px;
+    padding: 12px;
+    border: 1px solid #cbd5da;
+    border-radius: 6px;
+    font: inherit;
+    resize: vertical;
+}
+
+.ai-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 14px;
+    margin: 14px 0;
+}
+
+.ai-status {
+    display: none;
+    margin-top: 12px;
+    padding: 12px;
+    border-radius: 5px;
+    background: #e8f2f6;
+    color: #174f63;
+}
+
+.ai-status.error {
+    display: block;
+    background: #f8d7da;
+    color: #721c24;
+}
+
+.ai-status.success {
+    display: block;
+    background: #d4edda;
+    color: #155724;
+}
+
+.ai-generate {
+    background: #6c4bb6;
+    padding: 11px 18px;
+}
+
+.ai-note {
+    color: #607d8b;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+
+B. AJOUTER CE BLOC HTML JUSTE APRÈS <h1>
+----------------------------------------
+
+<div class="panel">
+    <h2>Assistant IA – Générer un test</h2>
+
+    <p class="ai-note">
+        Décris le test souhaité. L'assistant va créer les couleurs,
+        les modules et les séquences. Tu pourras ensuite tout modifier
+        dans l'éditeur avant l'enregistrement.
+    </p>
+
+    <label for="aiPrompt">Description du test</label>
+    <textarea
+        id="aiPrompt"
+        class="ai-prompt"
+        maxlength="5000"
+        placeholder="Exemple : Crée un test de réactivité avec deux couleurs.
+Les modules s'allument de manière aléatoire. Le joueur doit toucher
+uniquement les modules rouges..."
+    ></textarea>
+
+    <div class="ai-controls">
+        <div>
+            <label for="aiModulesCount">Nombre de modules</label>
+            <input type="number" id="aiModulesCount"
+                   min="1" max="16" value="4">
+        </div>
+
+        <div>
+            <label for="aiSequencesCount">Nombre de séquences</label>
+            <input type="number" id="aiSequencesCount"
+                   min="1" max="50" value="20">
+        </div>
+    </div>
+
+    <button type="button" class="ai-generate"
+            id="generateTestButton" onclick="generateTestWithAI()">
+        ✨ Générer le test
+    </button>
+
+    <div id="aiStatus" class="ai-status"></div>
+</div>
+
+
+C. AJOUTER CES FONCTIONS À LA FIN DU <script>
+---------------------------------------------
+
+async function generateTestWithAI() {
+    const prompt = document.getElementById('aiPrompt').value.trim();
+    const modulesCount = Number(document.getElementById('aiModulesCount').value);
+    const sequencesCount = Number(document.getElementById('aiSequencesCount').value);
+
+    const status = document.getElementById('aiStatus');
+    const button = document.getElementById('generateTestButton');
+
+    status.className = 'ai-status';
+    status.style.display = 'block';
+
+    if (!prompt) {
+        status.classList.add('error');
+        status.textContent = 'Décris d’abord le test que tu souhaites générer.';
+        return;
+    }
+
+    if (!Number.isInteger(modulesCount) || modulesCount < 1 || modulesCount > 16) {
+        status.classList.add('error');
+        status.textContent = 'Le nombre de modules doit être compris entre 1 et 16.';
+        return;
+    }
+
+    if (!Number.isInteger(sequencesCount) || sequencesCount < 1 || sequencesCount > 50) {
+        status.classList.add('error');
+        status.textContent = 'Le nombre de séquences doit être compris entre 1 et 50.';
+        return;
+    }
+
+    button.disabled = true;
+    button.textContent = 'Génération en cours...';
+    status.textContent = 'L’assistant IA prépare le test. Cela peut prendre quelques secondes.';
+
+    try {
+        const response = await fetch('generate_test.php', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                prompt: prompt,
+                modules_count: modulesCount,
+                sequences_count: sequencesCount
+            })
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+            throw new Error(result.error || 'Erreur lors de la génération.');
+        }
+
+        if (!result.test) {
+            throw new Error('La réponse du serveur ne contient pas de test.');
+        }
+
+        loadGeneratedTest(result.test);
+
+        status.className = 'ai-status success';
+        status.textContent =
+            'Test généré. Vérifie les paramètres et les séquences ci-dessous, puis enregistre-le lorsque tu es satisfait.';
+
+        document.getElementById('testForm').scrollIntoView({
+            behavior: 'smooth',
+            block: 'start'
+        });
+
+    } catch (error) {
+        status.className = 'ai-status error';
+        status.textContent = error.message || 'Une erreur est survenue.';
+    } finally {
+        button.disabled = false;
+        button.textContent = '✨ Générer le test';
+    }
+}
+
+
+function loadGeneratedTest(test) {
+    /*
+     * On remplace les données de l'éditeur par celles générées.
+     * L'utilisateur peut ensuite modifier le test manuellement.
+     */
+
+    colors = test.colors.map(color => ({
+        id: Number(color.id),
+        r: Number(color.r),
+        g: Number(color.g),
+        b: Number(color.b)
+    }));
+
+    modules = test.modules.map(module => ({
+        id: Number(module.id)
+    }));
+
+    sequences = test.sequences.map(sequence => {
+        const cells = {};
+
+        modules.forEach(module => {
+            const cell = sequence.cells[String(module.id)] ||
+                         sequence.cells[module.id];
+
+            if (!cell) {
+                throw new Error('Une séquence générée ne contient pas le module ' + module.id);
+            }
+
+            cells[module.id] = {
+                color: cell.color === null ? null : Number(cell.color),
+                goodAns: Boolean(cell.goodAns)
+            };
+        });
+
+        return {
+            start_time: Number(sequence.start_time),
+            timeout: Number(sequence.timeout),
+            cells: cells
+        };
+    });
+
+    nextColorId = colors.length
+        ? Math.max(...colors.map(color => color.id)) + 1
+        : 1;
+
+    nextModuleId = modules.length
+        ? Math.max(...modules.map(module => module.id)) + 1
+        : 1;
+
+    document.querySelector('[name="test_name"]').value = test.test_name;
+    document.querySelector('[name="default_start_time"]').value =
+        test.default_start_time;
+    document.querySelector('[name="default_timeout"]').value =
+        test.default_timeout;
+
+    renderColors();
+    renderModules();
+    renderSequences();
+}
+
+
+D. PETITE MODIFICATION DANS addSequence()
+-----------------------------------------
+
+Dans la fonction addSequence() existante, remplace :
+
+    sequences.push({
+        start_time: 1000,
+        timeout: 3000,
+        cells: cells
+    });
+
+par :
+
+    sequences.push({
+        start_time: Number(document.querySelector(
+            '[name="default_start_time"]').value) || 1000,
+        timeout: Number(document.querySelector(
+            '[name="default_timeout"]').value) || 3000,
+        cells: cells
+    });
+
+
+E. CONFIGURATION
+----------------
+Dans ai_config.php, remplace YOUR_OPENAI_API_KEY_HERE par ta clé API.
+
+Vérifie que l'extension PHP cURL est activée sur ton hébergement.
+
+Le modèle est configurable dans ai_config.php.
+
+F. TEST
+-------
+1. Ouvre la page de l'éditeur.
+2. Saisis une demande de test.
+3. Choisis le nombre de modules et de séquences.
+4. Clique sur « Générer le test ».
+5. Vérifie que les tableaux Couleurs, Modules et Séquences sont remplis.
+6. Modifie manuellement certaines valeurs pour vérifier que l'éditeur reste fonctionnel.
+
+Limites et sécurité :
+- L'endpoint doit être protégé par le mécanisme d'authentification de ton site
+  avant sa mise en ligne publique. Sinon, des tiers pourraient utiliser ton
+  quota OpenAI.
+- La clé API reste exclusivement dans ai_config.php côté serveur.
+- La génération ne sauvegarde rien en base : elle remplit uniquement l'éditeur.
+- Le bouton « Save test » continue d'utiliser le traitement PHP d'enregistrement
+  déjà présent dans ton projet.
